@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ARES 2.0 pump digital twin</title>
+<meta name="claude:search" content="Interactive digital twin of an irrigation pump for predictive maintenance. A dark industrial dashboard with a 3D motor, shaft, two ball bearings, impeller and water pipes, live charts for speed, vibration, temperature and current, bearing health, machine health, remaining useful life and maintenance alerts. The viewer starts and stops the pump, adds bearing wear and switches on faults. Condition monitoring simulator.">
+<meta name="description" content="ARES 2.0: a digital twin of an irrigation pump that watches speed, vibration, temperature and current, and warns before a bearing fails.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231b2124'/%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%23b3bfc2' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23338ced'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/ares.css">
+</head>
+<body>
+<header class="bar">
+  <h1>ARES 2.0<small>Irrigation pump digital twin</small></h1>
+  <div class="seg" role="group" aria-label="Data source">
+    <button id="srcSim" aria-pressed="true">Simulation</button><button id="srcUno" aria-pressed="false">Arduino</button>
+  </div>
+  <span class="origin" id="origin">Simulated data, not sensor measurements</span>
+  <span class="clock push" title="Total running time of the pump"><b id="hours">0</b> operating hours</span>
+  <div class="run">
+    <button id="start">Start</button><button id="stop">Stop</button><button id="reset">Reset</button>
+  </div>
+</header>
+
+<main class="desk" id="desk">
+  <section class="panel twin" aria-label="Pump set">
+    <div class="banner" id="banner" role="status"><svg class="ico" id="bIco" aria-hidden="true"></svg><b id="bTitle">Starting</b><p id="bText"></p>
+      <div class="views"><div class="seg" role="group" aria-label="Camera">
+        <button data-view="rig" aria-pressed="true">Whole rig</button><button data-view="bearings" aria-pressed="false">Bearings</button><button data-view="pump" aria-pressed="false">Pump</button></div></div></div>
+    <div class="stage" id="stage">
+      <div id="scene" role="img" aria-label="3D view of the motor, coupling, two ball bearings, pump and pipes"></div>
+      <div id="tags"></div>
+      <span class="slow">Rotation shown 50 times slower. Drag to turn.</span>
+      <div class="link" id="link" hidden><div>
+        <h2>Connect the Arduino Uno</h2>
+        <p id="linkText">Upload arduino/ares_node/ares_node.ino, plug in the USB cable and choose the port. Readings replace the simulation on every panel.</p>
+        <pre>$ARES,ms,state,set,rpm,vibA,vibB,bandA,bandB,tMotor,tA,tB,amps*checksum</pre>
+        <div class="run"><button id="connect">Connect</button><button id="back">Back to simulation</button></div>
+        <p id="linkMsg" role="status" style="margin:12px 0 0"></p>
+      </div></div>
+    </div>
+    <div class="ctl" id="ctl">
+      <fieldset id="fsFault" class="simonly"><legend>Abnormal operating conditions</legend><div class="pair" id="faults"></div></fieldset>
+      <fieldset id="fsSev" class="simonly"><legend>Fault severity</legend><div class="seg" id="sev" role="group" aria-label="Fault severity">
+        <button data-sev="mild" aria-pressed="false">Mild</button><button data-sev="moderate" aria-pressed="true">Moderate</button><button data-sev="severe" aria-pressed="false">Severe</button></div></fieldset>
+      <div class="grow"><label class="t" for="rpm">Motor speed <output id="rpmOut">2,800 rpm</output></label>
+        <input id="rpm" type="range" min="1000" max="3000" step="50" value="2800"></div>
+      <fieldset id="fsBase" class="unoonly"><legend>Healthy baseline</legend><div class="pair">
+        <button id="base">Record healthy baseline</button></div></fieldset>
+      <fieldset id="fsWear" class="simonly"><legend>Bearing degradation</legend><div class="pair">
+        <button id="wearA">Wear A by 10%</button><button id="wearB">Wear B by 10%</button><button id="swap">Replace both</button></div></fieldset>
+      <div class="simonly"><label class="t" for="pace">Ageing speed</label>
+        <select id="pace"><option value="0.000278">Real time</option><option value="1">1 s = 1 hour</option><option value="5" selected>1 s = 5 hours</option><option value="20">1 s = 20 hours</option></select></div>
+      <div class="simonly"><label class="t" for="noise">Sensor noise</label><select id="noise"><option value="1" selected>On</option><option value="0">Off</option></select></div>
+      <p class="why" id="why">Switch on a condition to see how every reading responds.</p>
+    </div>
+  </section>
+
+  <section class="panel health"><div class="head"><h2>Overall machine health</h2><span class="state" id="mState"></span></div>
+    <div class="gaugebox"><div class="gauge"><svg viewBox="0 0 200 172" id="gauge" role="img" aria-label="Machine health gauge"></svg><div class="mid"><div class="hero"><span id="mVal">--</span><small>%</small></div></div></div>
+      <div id="scores"></div></div>
+    <p class="quiet">Starts at 100. Each reading outside its normal range takes points off.</p>
+  </section>
+
+  <section class="panel trend unoonly"><div class="head"><h2>Machine health over time</h2><span class="sub">Running time</span></div>
+    <div class="plot"><canvas id="cHealth" aria-label="Machine health against running time"></canvas></div>
+  </section>
+
+  <section class="panel rul simonly"><div class="head"><h2>Remaining useful life</h2><span class="sub" id="rulWho"></span></div>
+    <dl class="facts"><div><dt>Until failure</dt><dd id="rulH">--</dd></div><div><dt>Likely range</dt><dd id="rulR">--</dd></div><div><dt>Service within</dt><dd id="rulS">--</dd></div></dl>
+    <div class="plot"><canvas id="cRul" aria-label="Forecast of bearing health against hours from now"></canvas></div>
+    <p class="quiet" id="rulNote">An estimate from a simulated wear model, at the present speed and load. It is not a guarantee.</p>
+  </section>
+
+  <section class="panel sensor"><div class="head"><h2>Motor and shaft speed</h2><span class="sub" id="rpmSub"></span></div>
+    <div class="big"><span id="vRpm">--</span><small>rpm</small></div><div class="key" id="kRpm"></div>
+    <div class="plot"><canvas id="cRpm" aria-label="Speed over the last 60 seconds"></canvas></div><p class="src" data-s="IR sensor, one mark per turn"></p></section>
+
+  <section class="panel sensor"><div class="head"><h2>Vibration</h2><div class="seg mini" role="group" aria-label="Vibration view"><button id="vTrend" aria-pressed="true">Trend</button><button id="vSpec" aria-pressed="false">Spectrum</button></div></div>
+    <div class="big"><span id="vVib">--</span><small>mm/s RMS</small></div><div class="key" id="kVib"></div>
+    <div class="plot"><canvas id="cVib" aria-label="Vibration of both bearings"></canvas></div><p class="src" data-s="MPU6050 on each bearing"></p></section>
+
+  <section class="panel sensor"><div class="head"><h2>Temperature</h2><span class="sub" id="tSub"></span></div>
+    <div class="big"><span id="vTemp">--</span><small>°C</small></div><div class="key" id="kTemp"></div>
+    <div class="plot"><canvas id="cTemp" aria-label="Motor and bearing temperature over the last 60 seconds"></canvas></div><p class="src" data-s="DS18B20 probes"></p></section>
+
+  <section class="panel sensor"><div class="head"><h2>Motor current</h2><span class="sub" id="iSub"></span></div>
+    <div class="big"><span id="vAmp">--</span><small>A</small></div><div class="key" id="kAmp"></div>
+    <div class="plot"><canvas id="cAmp" aria-label="Motor current over the last 60 seconds"></canvas></div><p class="src" data-s="ACS712 20 A"></p></section>
+
+  <section class="panel bearings simonly"><div class="head"><h2>Ball bearing degradation</h2><span class="quiet">Health estimated by a neural network from the readings</span></div>
+    <div class="brg"><div class="dials">
+        <div class="dial"><canvas id="dA" width="276" height="276" aria-hidden="true"></canvas><div class="state" id="sA"></div><p id="tA">Bearing A, pump end</p></div>
+        <div class="dial"><canvas id="dB" width="276" height="276" aria-hidden="true"></canvas><div class="state" id="sB"></div><p id="tB">Bearing B, motor end</p></div></div>
+      <div style="display:flex;flex-direction:column"><div class="key" id="kBrg"></div><div class="plot"><canvas id="cBrg" aria-label="Bearing health against operating hours"></canvas></div></div></div>
+  </section>
+
+  <section class="panel maint"><div class="head"><h2>Predictive maintenance alerts</h2><span class="level" id="level"></span></div>
+    <ul class="alerts" id="alerts"></ul>
+    <ol class="hist" id="hist" aria-label="Recent events"></ol></section>
+
+  <section class="panel log"><details id="logBox"><summary>Readings log</summary>
+    <div class="scroll"><table><thead><tr><th>Hours</th><th>Speed, rpm</th><th>Vibration A, mm/s</th><th>Vibration B, mm/s</th><th>Motor, °C</th><th>Bearing A, °C</th><th>Bearing B, °C</th><th>Current, A</th><th>Machine, %</th><th class="simonly">Bearing A, %</th><th class="simonly">Bearing B, %</th><th class="simonly">RUL, h</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <p style="margin-top:10px"><button id="csv">Save log as CSV</button> <span class="quiet" id="csvMsg" role="status">One row per second since the last reset.</span></p></details></section>
+</main>
+<p class="foot" id="foot">Every reading on this page is calculated by a physical model of a 12 V DC motor, a centrifugal pump and two 608 bearings. Motor motion runs in real time, heating runs 40 times faster and bearing wear runs at the ageing speed you choose. The bearing network was trained on simulated runs and must be retrained on rig data before it is used on real hardware.</p>
+
+<script src="vendor/three.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/sensors.js"></script>
+<script src="js/model.js"></script>
+<script src="js/diagnostics.js"></script>
+<script src="js/sources.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/twin3d.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
